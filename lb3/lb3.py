@@ -1,25 +1,3 @@
-"""
-Лабораторная работа №3. Реализация метода кластеризации данных с
-использованием природных временных рядов. Метод нечеткой кластеризации
-c-средних (fuzzy c-means) по наблюдениям нейтронного монитора.
-
-Вариант 14: станция Апатиты (APTY).
-Класс 1 — спокойное состояние, класс 2 — магнитная буря (табл. п.2).
-
-Этапы:
-  1. Загрузка одноминутных данных (lb3_data.csv, канал RCORR —
-     скорректированное на давление число импульсов/мин).
-  2. Заполнение пропусков медианным значением (аналог median в MatLab).
-  3. Формирование матрицы входных данных data из признаков суточных
-     реализаций (среднее, СКО, амплитуда, минимум, амплитуда суточной
-     вариации).
-  4. Реализация метода нечеткой кластеризации c-средних — функция fcm,
-     повторяющая алгоритм функции fcm из Matlab Fuzzy Logic Toolbox
-     ([centers, U] = fcm(data, Nc, options)).
-  5. Проверка работоспособности: синтетический тест, сравнение
-     кластеризации с истинной разметкой, показатели качества разбиения.
-"""
-
 import numpy as np
 import pandas as pd
 import matplotlib
@@ -29,10 +7,6 @@ from scipy import stats
 from sklearn.decomposition import PCA
 
 RNG_SEED = 42
-
-# ----------------------------------------------------------------------
-# 1. ЗАГРУЗКА ДАННЫХ
-# ----------------------------------------------------------------------
 
 data_file = "lb3_data.csv"
 labels_file = "lb3_labels.csv"
@@ -55,16 +29,8 @@ print(f"   Дней с разметкой: {len(labels)} "
       f"класс 2 — {(labels['class'] == 2).sum()})")
 print("=" * 70)
 
-# ----------------------------------------------------------------------
-# 2. ЗАПОЛНЕНИЕ ПРОПУСКОВ МЕДИАННЫМ ЗНАЧЕНИИМ (median)
-# ----------------------------------------------------------------------
-# Сутки считаются отсутствующими в источнике, если все значения равны 0
-# (в доступной базе ИЗМИРАН одноминутные данные станции Апатиты выгружены
-# только до середины 2019 г. — соответствующие даты исключаются).
-# Записи с не физическими значениями (<= 0) трактуются как пропуски.
-
-series = {}          # date -> pd.Series на полной минутной сетке
-gap_stats = []       # (date, n_missing, share %, median)
+series = {}         
+gap_stats = []
 excluded_days = []
 for date, grp in raw.groupby(raw.index.date):
     if date not in set(labels["date"]):
@@ -105,12 +71,6 @@ if len(days_with_gaps):
               f"median={r['median']:.0f}")
 print("-" * 70)
 
-# ----------------------------------------------------------------------
-# 3. ФОРМИРОВАНИЕ МАТРИЦЫ ВХОДНЫХ ДАННЫХ data
-# ----------------------------------------------------------------------
-# Ряды переводятся в проценты отклонения от среднего уровня за весь период
-# (как в NMDB: corrected data in %), затем по каждой суточной реализации
-# вычисляются признаки.
 
 all_values = np.concatenate([s.values for s in series.values()])
 I0 = float(np.median(all_values))
@@ -119,27 +79,26 @@ print(f"\n   Базовый уровень I0 (медиана за весь пе
 rows = []
 for date in sorted(series):
     s = series[date]
-    p = 100.0 * (s.values / I0 - 1.0)          # вариации интенсивности, %
-    h = 100.0 * (s.resample("1h").mean().values / I0 - 1.0)  # среднечасовые, %
+    p = 100.0 * (s.values / I0 - 1.0)      
+    h = 100.0 * (s.resample("1h").mean().values / I0 - 1.0)
     tt = np.arange(24)
     X24 = np.column_stack([np.ones(24),
                            np.sin(2 * np.pi * tt / 24), np.cos(2 * np.pi * tt / 24)])
     beta, *_ = np.linalg.lstsq(X24, h, rcond=None)
-    phase = np.arctan2(beta[2], beta[1])       # фаза суточной волны
+    phase = np.arctan2(beta[2], beta[1])      
     rows.append({
         "date": date,
         "class": int(labels.loc[labels["date"] == date, "class"].iloc[0]),
-        "mean": float(np.mean(p)),                        # среднее значение ряда
-        "std": float(np.std(p, ddof=1)),                  # стандартное отклонение
-        "amp_min": float(np.max(p) - np.min(p)),          # амплитуда ряда
-        "amp_diurnal": float(np.max(h) - np.min(h)),      # амплитуда часовых средних
-        "asym_night_day": float(h[0:6].mean() - h[12:18].mean()),  # асимметрия ночь-день
-        "phase_cos": float(np.cos(phase)),                # косинус фазы суточной волны
+        "mean": float(np.mean(p)),                      
+        "std": float(np.std(p, ddof=1)),              
+        "amp_min": float(np.max(p) - np.min(p)),       
+        "amp_diurnal": float(np.max(h) - np.min(h)),  
+        "asym_night_day": float(h[0:6].mean() - h[12:18].mean()),
+        "phase_cos": float(np.cos(phase)),              
     })
 
 feat = pd.DataFrame(rows)
 
-# Кандидаты в признаки и их разделяющая способность (критерий Уэлча)
 ALL_FEATURES = ["mean", "std", "amp_min", "amp_diurnal", "asym_night_day", "phase_cos"]
 ALL_FEATURES_RU = ["среднее, %", "СКО, %", "амплитуда ряда, %",
                    "амплитуда часовых средних, %", "асимметрия ночь-день, %",
@@ -152,12 +111,9 @@ for f, ru in zip(ALL_FEATURES, ALL_FEATURES_RU):
     tt_stat, pv = stats.ttest_ind(a, b, equal_var=False)
     print(f"     {ru:<32} t = {tt_stat:+6.2f}, p = {pv:.4f}")
 
-# Итоговая матрица входных данных: среднее значение ряда (базовая
-# характеристика) и два признака суточной анизотропии, имеющие
-# наибольшую разделяющую способность
 FEATURES = ["mean", "asym_night_day", "phase_cos"]
 FEATURES_RU = ["среднее, %", "асимметрия ночь-день, %", "cos фазы суточной волны"]
-data = feat[FEATURES].values          # строки data соответствуют наблюдениям
+data = feat[FEATURES].values          
 y_true = feat["class"].values
 feat.to_csv("data_matrix.csv", index=False, sep=";", decimal=",")
 
@@ -174,42 +130,24 @@ for c in (1, 2):
         print(f"     {ru:<18}: mean={sub[f].mean():8.3f}  std={sub[f].std():7.3f}")
 print("-" * 70)
 
-# ----------------------------------------------------------------------
-# 4. РЕАЛИЗАЦИЯ МЕТОДА НЕЧЕТКОЙ КЛАСТЕРИЗАЦИИ c-СРЕДНИХ (fcm)
-# ----------------------------------------------------------------------
-
 def _stepfcm(data, U, Nc, expo):
-    """Один шаг алгоритма c-средних (аналог stepfcm в Matlab)."""
-    mf = U ** expo                                   # (Nc, N)
-    centers = (mf @ data) / mf.sum(axis=1, keepdims=True)     # (Nc, F)
-    dist = np.linalg.norm(data[:, None, :] - centers[None, :, :], axis=2).T  # (Nc, N)
+    mf = U ** expo                                
+    centers = (mf @ data) / mf.sum(axis=1, keepdims=True)   
+    dist = np.linalg.norm(data[:, None, :] - centers[None, :, :], axis=2).T
     dist = np.maximum(dist, np.finfo(float).eps)
-    obj = float(np.sum((dist ** 2) * mf))                     # функция цели
+    obj = float(np.sum((dist ** 2) * mf))                    
     tmp = dist ** (-2.0 / (expo - 1.0))
     U_new = tmp / tmp.sum(axis=0, keepdims=True)
     return U_new, centers, obj
 
 
 def fcm(data, Nc, options=(2.0, 100, 1e-5, 0), seed=None):
-    """Нечеткая кластеризация c-средних.
-
-    Повторяет алгоритм функции fcm из Matlab Fuzzy Logic Toolbox:
-      [centers, U] = fcm(data, Nc, options),
-    где options = (expo, maxIter, minImprove, display):
-      expo      — экспонента нечеткости m (по умолчанию 2),
-      maxIter   — максимальное число итераций (100),
-      minImprove— минимальное улучшение функции цели (1e-5),
-      display   — печать информации (0/1).
-    data — матрица наблюдений (строки соответствуют наблюдениям).
-    Возвращает centers (Nc, F), U (Nc, N) — матрицу степеней принадлежности,
-    obj — историю функции цели.
-    """
     expo, maxIter, minImprove, display = options
     data = np.asarray(data, dtype=float)
     N = data.shape[0]
     rng = np.random.default_rng(seed)
     U = rng.random((Nc, N))
-    U /= U.sum(axis=0, keepdims=True)          # начальное разбиение
+    U /= U.sum(axis=0, keepdims=True)         
     obj_hist = []
     centers = None
     for it in range(maxIter):
@@ -222,7 +160,6 @@ def fcm(data, Nc, options=(2.0, 100, 1e-5, 0), seed=None):
     return centers, U, np.array(obj_hist)
 
 
-# --- Стандартизация признаков ---
 mu = data.mean(axis=0)
 sigma = data.std(axis=0, ddof=1)
 data_z = (data - mu) / sigma
@@ -231,7 +168,6 @@ print("\n4. МЕТОД c-СРЕДНИХ")
 print("-" * 70)
 print("   Признаки стандартизованы (z = (x - mean)/std по каждому признаку).")
 
-# Проверка работоспособности реализации на синтетических данных
 rng = np.random.default_rng(0)
 blob1 = rng.normal(loc=[-3, -3], scale=0.6, size=(60, 2))
 blob2 = rng.normal(loc=[3, 3], scale=0.6, size=(60, 2))
@@ -246,8 +182,6 @@ print(f"     точность разбиения = {acc_s * 100:.1f}%  "
       f"коэффициент разбиения PC = {pc_s:.3f}  "
       f"→ реализация работоспособна")
 
-# Кластеризация реальных данных (мультитарт с разными начальными
-# разбиениями, выбирается разбиение с минимальной функцией цели)
 Nc = 2
 results = []
 for seed in range(20):
@@ -267,29 +201,25 @@ for k in range(Nc):
           "  ".join(f"{ru}={v:+.2f}" for ru, v in zip(FEATURES_RU, centers[k])))
 print("-" * 70)
 
-# ----------------------------------------------------------------------
-# 5. ПРОВЕРКА РАБОТОСПОСОБНОСТИ КЛАСТЕРИЗАЦИИ
-# ----------------------------------------------------------------------
 
 def validity_indices(U, centers, data):
     N = U.shape[1]
-    PC = float(np.sum(U ** 2) / N)                       # коэффициент разбиения
+    PC = float(np.sum(U ** 2) / N)                     
     Uc = np.clip(U, 1e-12, None)
-    PE = float(-np.sum(Uc * np.log(Uc)) / N)             # энтропия классификации
+    PE = float(-np.sum(Uc * np.log(Uc)) / N)            
     dists = np.linalg.norm(centers[:, None, :] - centers[None, :, :], axis=2)
     np.fill_diagonal(dists, np.inf)
     sep = dists.min()
     mf = U ** 2.0
     J = float(np.sum(mf * np.linalg.norm(
         data[:, None, :] - centers[None, :, :], axis=2).T ** 2))
-    XB = J / (N * sep)                                   # индекс Ши–Бени
+    XB = J / (N * sep)                                 
     return PC, PE, XB
 
 
 PC, PE, XB = validity_indices(U, centers, data_z)
-hard = U.argmax(axis=0)          # четкая кластеризация по максимуму принадлежности
+hard = U.argmax(axis=0)         
 
-# сопоставление кластеров с классами (наилучшее по точности)
 perm_best = None
 acc_best = -1
 for mapping in ({0: 1, 1: 2}, {0: 2, 1: 1}):
@@ -298,7 +228,6 @@ for mapping in ({0: 1, 1: 2}, {0: 2, 1: 1}):
     if acc > acc_best:
         acc_best, perm_best, y_pred = acc, mapping, pred
 
-# матрица неточностей: строки — истинный класс, столбцы — предсказанный
 conf = np.zeros((2, 2), int)
 for t in (1, 2):
     for p in (1, 2):
@@ -321,7 +250,6 @@ sens = conf[1, 1] / max(1, conf[1].sum())
 spec = conf[0, 0] / max(1, conf[0].sum())
 print(f"     чувствительность (буря) = {sens:.3f}, специфичность (спокойные) = {spec:.3f}")
 
-# Средние степени принадлежности по классам
 print("   Средняя степень принадлежности кластеру «буря» (U2):")
 storm_cluster = [k for k, v in perm_best.items() if v == 2][0]
 quiet_cluster = 1 - storm_cluster
@@ -333,7 +261,6 @@ print(f"     класс 2 (буря):      mean(U2) = {u2[y_true == 2].mean():.3
 amb = np.sum((u2 > 0.35) & (u2 < 0.65))
 print(f"     сильно смешанных суток (0.35 < U2 < 0.65): {amb}")
 
-# Влияние экспоненты нечеткости m
 print("   Влияние экспоненты нечеткости m (Nc = 2, мультитарт по 10 запусков):")
 for m_try in (1.5, 2.0, 2.5):
     res_m = []
@@ -346,7 +273,6 @@ for m_try in (1.5, 2.0, 2.5):
                 np.mean(np.where(hard_m == 0, 2, 1) == y_true))
     print(f"     m = {m_try}: точность согласования с разметкой = {acc_m * 100:.1f}%")
 
-# Влияние состава признаков
 print("   Влияние состава признаков на согласование (Nc = 2, m = 2):")
 fidx = {f: i for i, f in enumerate(ALL_FEATURES)}
 X_all = feat[ALL_FEATURES].values
@@ -369,13 +295,9 @@ for fs in (["mean", "std", "amp_min"],
     print(f"     {'+'.join(fs):<45}: {acc_ab * 100:.1f}%")
 print("-" * 70)
 
-# ----------------------------------------------------------------------
-# ГРАФИКИ
-# ----------------------------------------------------------------------
 
 plt.rcParams.update({"font.size": 9})
 
-# Рис. 1: примеры суточных реализаций двух классов
 fig, axes = plt.subplots(2, 2, figsize=(12, 6), sharey=True)
 examples = {
     (1, 0): pd.Timestamp("2018-01-03").date(),
@@ -402,7 +324,6 @@ fig.tight_layout()
 fig.savefig("fig1_example_days.png", dpi=150)
 plt.close(fig)
 
-# Рис. 2: заполнение пропусков (день с наибольшим числом пропусков)
 if len(days_with_gaps):
     worst = days_with_gaps.loc[days_with_gaps["n_missing"].idxmax(), "date"]
     d = worst
@@ -424,7 +345,6 @@ if len(days_with_gaps):
     fig.savefig("fig2_gap_fill.png", dpi=150)
     plt.close(fig)
 
-# Рис. 3: распределения признаков-кандидатов по классам (boxplot)
 n_c = len(ALL_FEATURES)
 fig, axes = plt.subplots(2, 3, figsize=(12, 6.5))
 for i, (f, ru) in enumerate(zip(ALL_FEATURES, ALL_FEATURES_RU)):
@@ -442,7 +362,6 @@ fig.tight_layout()
 fig.savefig("fig3_features_box.png", dpi=150)
 plt.close(fig)
 
-# Рис. 4: проекция на плоскость главных компонент
 pca = PCA(n_components=2)
 Z2 = pca.fit_transform(data_z)
 C2 = pca.transform(centers)
@@ -469,9 +388,7 @@ fig.suptitle("Проекция данных на плоскость главны
 fig.tight_layout()
 fig.savefig("fig4_pca.png", dpi=150)
 plt.close(fig)
-
-# Рис. 5: матрица степеней принадлежности
-order = np.argsort(y_true)  # сначала класс 1, затем класс 2
+order = np.argsort(y_true) 
 fig, ax = plt.subplots(figsize=(12, 2.8))
 im = ax.imshow(np.vstack([U[quiet_cluster][order], U[storm_cluster][order]]),
                aspect="auto", cmap="viridis", vmin=0, vmax=1)
@@ -490,7 +407,6 @@ fig.tight_layout()
 fig.savefig("fig5_membership.png", dpi=150)
 plt.close(fig)
 
-# Рис. 6: сходимость функции цели
 fig, ax = plt.subplots(figsize=(7, 4))
 ax.plot(np.arange(1, len(obj_hist) + 1), obj_hist, "o-", ms=3)
 ax.set_xlabel("Итерация")
@@ -504,9 +420,6 @@ plt.close(fig)
 print("\nГрафики сохранены: fig1_example_days.png, fig2_gap_fill.png, "
       "fig3_features_box.png, fig4_pca.png, fig5_membership.png, fig6_objective.png")
 
-# ----------------------------------------------------------------------
-# ВЫВОДЫ (текст)
-# ----------------------------------------------------------------------
 print("\n" + "=" * 70)
 print("ВЫВОДЫ")
 print("=" * 70)
