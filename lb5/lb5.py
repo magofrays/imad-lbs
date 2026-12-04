@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 import pywt
 
 WAVELET = "coif1"
-PAD = 5760   # достройка 4 сутками с каждой стороны (как в примере лекции)
+PAD = 5760
 
 data_file = "lb5_data.csv"
 df = pd.read_csv(data_file, sep=";")
@@ -33,33 +33,22 @@ print(f"   Значения: min = {signal.min():.1f}, max = {signal.max():.1f},
       f"медиана = {median_val:.1f} имп/мин")
 print("=" * 70)
 
-# ----------------------------------------------------------------------
-# 2. НЕПРЕРЫВНОЕ ВЕЙВЛЕТ-ПРЕОБРАЗОВАНИЕ (по коду из лекции)
-# ----------------------------------------------------------------------
-
-# fc = centfrq('coif1') — центральная частота вейвлета: частота, при
-# которой модуль Фурье-образа вейвлет-функции максимальна
-# (см. справку Matlab Wavelet Toolbox к функции scal2frq)
 _phi, psi, _x = pywt.Wavelet(WAVELET).wavefun(level=16)
 _dx = _x[1] - _x[0]
 _psi_hat = np.abs(np.fft.rfft(psi))
 fc = float(np.fft.rfftfreq(len(psi), d=_dx)[np.argmax(_psi_hat)])
 
-signal2 = np.pad(signal, PAD, mode="symmetric")   # padarray(..., 'sym', 'both')
+signal2 = np.pad(signal, PAD, mode="symmetric")
 
-Fs = 1.0 / 60.0                    # частота дискретизации, Гц (1 точка = 60 с);
-                                   # в примере лекции — приближение 0.016 Гц
-freqrange = np.array([5e-6, Fs])               # рассматриваемые частоты, Гц
-scalerange = fc / (freqrange * (1.0 / Fs))     # перевод частот в масштабы
-scales = np.arange(1, np.floor(scalerange[0]) + 1)  # scalerange(end):1:scalerange(1)
+Fs = 1.0 / 60.0                   
+                                   
+freqrange = np.array([5e-6, Fs])               
+scalerange = fc / (freqrange * (1.0 / Fs))    
+scales = np.arange(1, np.floor(scalerange[0]) + 1)  
 
 
 def cwt_matlab(data, scales, wname, precision=12):
-    """НВП — реализация алгоритма функции cwt из Matlab Wavelet Toolbox
-    (легаси-версия): свёртка сигнала с интегралом вейвлета, растянутым
-    в a раз, коэффициенты = -sqrt(a)*diff(свёртка) с центрированием
-    (та же схема, что в функции cwt пакета PyWavelets).
-    """
+
     int_psi, x = pywt.integrate_wavelet(pywt.Wavelet(wname), precision=precision)
     step = x[1] - x[0]
     support = x[-1] - x[0]
@@ -93,7 +82,7 @@ print(f"   Число масштабов: {len(scales)} (a = {scales[0]}…{scal
 print(f"   Псевдопериоды: T = a*(1/Fs)/fc = "
       f"{scales[0] / (fc * Fs) / 60:.1f} мин … {scales[-1] / (fc * Fs) / 3600:.1f} ч")
 
-# --- проверка работоспособности: синтетический сигнал с периодом 24 ч ---
+
 _rng = np.random.default_rng(0)
 _t = np.arange(N)
 _test = 50 * np.sin(2 * np.pi * _t / 1440) + _rng.normal(0, 10, N)
@@ -104,20 +93,15 @@ _T24 = _a24 * (1.0 / Fs) / fc / 3600.0
 print(f"   Проверка на синтетике (синусоида 24 ч + шум): максимум энергии "
       f"при a = {_a24:.0f} (псевдопериод {_T24:.1f} ч) — период восстановлен")
 
-# --- НВП исходного ряда ---
-CoefFs = cwt_matlab(signal2, scales, WAVELET).T   # аналог CoefFs = CoefFs'
-coefftest = CoefFs[PAD:len(signal2) - PAD, :]     # отрезаем достроенное
-image = np.abs(coefftest)                         # модуль коэффициентов
+
+CoefFs = cwt_matlab(signal2, scales, WAVELET).T 
+coefftest = CoefFs[PAD:len(signal2) - PAD, :]     
+image = np.abs(coefftest)                       
 print(f"   Матрица коэффициентов (исходный ряд): {image.shape[0]} точек x "
       f"{image.shape[1]} масштабов")
 
-# --- НВП внутрисуточных вариаций (для обнаружения периодичностей) ---
-# вычитаются среднесуточные значения (стандартное представление данных
-# в физике КЛ: вариации относительно суточного уровня) — иначе
-# медленное изменение уровня (Форбуш-понижение) доминирует на всех
-# масштабах и скрывает периодичности
 day_mean = signal_series.groupby(np.arange(N) // 1440).transform("mean")
-pct_day = 100.0 * (signal / day_mean.values - 1.0)     # вариации, %
+pct_day = 100.0 * (signal / day_mean.values - 1.0)    
 pct_day2 = np.pad(pct_day, PAD, mode="symmetric")
 CoefFs_d = cwt_matlab(pct_day2, scales, WAVELET).T
 coefftest_d = CoefFs_d[PAD:len(signal2) - PAD, :]
@@ -126,24 +110,19 @@ print(f"   НВП внутрисуточных вариаций (после вы
       f"значений): {image_d.shape[0]} точек x {image_d.shape[1]} масштабов")
 print("-" * 70)
 
-# ----------------------------------------------------------------------
-# 3. АНАЛИЗ РЕЗУЛЬТАТОВ
-# ----------------------------------------------------------------------
+periods_h = scales * (1.0 / Fs) / fc / 3600.0    
 
-periods_h = scales * (1.0 / Fs) / fc / 3600.0    # псевдопериоды, ч
 
-# глобальный вейвлет-спектр внутрисуточных вариаций
 glob = image_d.mean(axis=0)
-mask_per = periods_h <= 40            # область периодичностей
+mask_per = periods_h <= 40
 glob_per = np.where(mask_per, glob, 0.0)
 k_max = int(np.argmax(glob_per))
 
-# локальные особенности по исходному ряду
-time_energy = image.mean(axis=1)      # энергия, усреднённая по масштабам
-b_max = int(np.argmax(time_energy))   # момент наибольшей изменчивости (буря)
-b_min = int(np.argmin(time_energy))   # наименее изменчивый участок
 
-# Форбуш-понижение: вариации относительно медианы за весь период
+time_energy = image.mean(axis=1)
+b_max = int(np.argmax(time_energy))   
+b_min = int(np.argmin(time_energy))
+
 I0 = float(np.median(signal))
 pct = 100.0 * (signal / I0 - 1.0)
 daily_pct = 100.0 * (signal_series.resample("1D").mean() / I0 - 1.0)
@@ -167,10 +146,6 @@ for ts, v in daily_pct.items():
     print(f"     {ts.date()}: {v:+7.2f}")
 print("-" * 70)
 
-# ----------------------------------------------------------------------
-# ГРАФИКИ
-# ----------------------------------------------------------------------
-
 plt.rcParams.update({
     "font.size": 10,
     "axes.titlesize": 11,
@@ -180,8 +155,6 @@ plt.rcParams.update({
     "grid.alpha": 0.35,
 })
 
-# подписи оси времени как в примере лекции: 0:480:length(signal),
-# метки 09.05, 08:00, 16:00, ..., 15.05 (итого 19 меток)
 dates_labels = []
 for day in range(9, 15):
     for lab in (f"{day:02d}.05", "08:00", "16:00"):
@@ -296,10 +269,6 @@ plt.close(fig)
 print("\nГрафики сохранены: fig1_source_series.png, fig2_scalogram_raw.png, "
       "fig3_scalogram_detrended.png, fig4_global_spectrum.png, "
       "fig5_local_features.png")
-
-# ----------------------------------------------------------------------
-# ВЫВОДЫ
-# ----------------------------------------------------------------------
 
 print("\n" + "=" * 70)
 print("ВЫВОДЫ")
